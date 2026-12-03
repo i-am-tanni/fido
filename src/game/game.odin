@@ -561,6 +561,10 @@ prop_rmv :: proc(g_mem: ^GameMem, ref: Ref, property: Property) -> bool {
 	return true
 }
 
+prop_get :: #force_inline proc(set: ^SparseSet($T), id: Id) -> (^T, bool) {
+	return sparse_set_get_ptr(set, id)
+}
+
 data_to_property :: proc(data: PropertyData) -> Property {
 	switch tag in data {
 	case Hierarchy:
@@ -918,4 +922,11 @@ ch_unsubscribe :: proc(g_mem: ^GameMem, id: Id, conn: ConnRef, topic: Ch_Topic) 
 ref_get :: proc(g_mem: ^GameMem, id: Id) -> (ref: Ref, ok: bool) {
 	entity := sparse_set_get_ptr(&g_mem.entity, id) or_return
 	return entity.ref, true
+}
+
+map_err :: proc(val: $A, ok: bool, err: $B) -> (A, B) {
+	if ok {
+		return val, nil
+	}
+	return val, err
 }

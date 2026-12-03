@@ -34,9 +34,9 @@ try_look :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	// output to connection if available
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		sb := string_builder(4096) or_return
-		room_show := sparse_set_get_ptr(&g_mem.show, room_id) or_return
-		contents := sparse_set_get_ptr(&g_mem.hierarchy, room_id) or_return
-		exits, _ := sparse_set_get_ptr(&g_mem.exit, room_id)
+		room_show := prop_get(&g_mem.show, room_id) or_return
+		contents := prop_get(&g_mem.hierarchy, room_id) or_return
+		exits, _ := prop_get(&g_mem.exit, room_id)
 		write_string_ln(&sb, room_show.name)
 		write_string_ln(&sb, room_show.long)
 		write_exits(&sb, g_mem, exits, self_id)
@@ -51,7 +51,7 @@ try_look :: proc(g_mem: ^GameMem, event: Event) -> bool {
 try_look_at :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
-	contents := sparse_set_get_ptr(&g_mem.hierarchy, room_id) or_return
+	contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	_, show, found := find_1(contents, event.args)
 	// output to connection if available
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
@@ -68,7 +68,7 @@ try_look_at :: proc(g_mem: ^GameMem, event: Event) -> bool {
 try_move :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
-	exits := sparse_set_get_ptr(&g_mem.exit, room_id) or_return
+	exits := prop_get(&g_mem.exit, room_id) or_return
 	exit_data := exit_get(exits, event.exit_keyword) or_return
 	child_move(g_mem, event.actor, exit_data.to_ref) or_return
 	try_look(g_mem, Event{type = .Ev_Look, actor = event.actor, room = exit_data.to_ref}) or_return
@@ -81,12 +81,12 @@ try_chat :: #force_inline proc(g_mem: ^GameMem, event: NetworkEvent, msg: string
 
 publish :: proc(g_mem: ^GameMem, topic: Ch_Topic, ref: Ref, msg: string) -> bool {
 	self_id := deref(g_mem, ref) or_return
-	entity := sparse_set_get_ptr(&g_mem.entity, self_id) or_return
+	entity := prop_get(&g_mem.entity, self_id) or_return
 	if topic not_in entity.subscriptions {
 		output1_via_ref(g_mem, ref, "You are not subscribed to that channel.\r\n")
 		return true
 	}
-	show := sparse_set_get_ptr(&g_mem.show, self_id) or_return
+	show := prop_get(&g_mem.show, self_id) or_return
 	chat_msg := fmt.tprintf("{0}: {1}{2}", show.name, msg, CRLF)
 	output_n(chat_msg, g_mem.channel[topic][:])
 	return true
@@ -94,7 +94,7 @@ publish :: proc(g_mem: ^GameMem, topic: Ch_Topic, ref: Ref, msg: string) -> bool
 
 try_say :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
-	show := sparse_set_get_ptr(&g_mem.show, self_id) or_return
+	show := prop_get(&g_mem.show, self_id) or_return
 
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		// p1 = 1st person
@@ -104,7 +104,7 @@ try_say :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	// p3 = third person
 	p3_msg := fmt.tprintf("{0} says, \"{1}\"{2}", show.name, event.args, CRLF)
 	room_id := deref(g_mem, event.room) or_return
-	room_contents := sparse_set_get_ptr(&g_mem.hierarchy, room_id) or_return
+	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	send_to_room(p3_msg, room_contents, {self_id})
 	return true
 }
@@ -112,8 +112,8 @@ try_say :: proc(g_mem: ^GameMem, event: Event) -> bool {
 try_get :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, event.room) or_return
-	room_contents := sparse_set_get_ptr(&g_mem.hierarchy, room_id) or_return
-	anatomy := sparse_set_get_ptr(&g_mem.anatomy, self_id) or_return
+	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
+	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
 	item_id, item_show := find_1(room_contents, event.args, self_id, {.Portable}) or_return
 	slot := empty_carry_slot_get(anatomy.eq_slots[:]) or_return
 	// do get
@@ -121,7 +121,7 @@ try_get :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	child_move(g_mem, item_ref, event.actor)
 	slot.equipped = item_ref
 	// output
-	actor_show := sparse_set_get_ptr(&g_mem.show, self_id) or_return
+	actor_show := prop_get(&g_mem.show, self_id) or_return
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		p1 := fmt.tprintf("You pick up %s.%s", item_show.name, CRLF)
 		output1(p1, conn_pool[i].conn_ref)
@@ -134,9 +134,9 @@ try_get :: proc(g_mem: ^GameMem, event: Event) -> bool {
 try_drop :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, event.room) or_return
-	room_contents := sparse_set_get_ptr(&g_mem.hierarchy, self_id) or_return
-	self_contents := sparse_set_get_ptr(&g_mem.hierarchy, self_id) or_return
-	anatomy := sparse_set_get_ptr(&g_mem.anatomy, self_id) or_return
+	room_contents := prop_get(&g_mem.hierarchy, self_id) or_return
+	self_contents := prop_get(&g_mem.hierarchy, self_id) or_return
+	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
 	item_id, item_show := find_1(self_contents, event.args) or_return
 	item_ref := ref_get(g_mem, item_id) or_return
 	// do drop
@@ -148,7 +148,7 @@ try_drop :: proc(g_mem: ^GameMem, event: Event) -> bool {
 		}
 	}
 	// output
-	actor_show := sparse_set_get_ptr(&g_mem.show, self_id) or_return
+	actor_show := prop_get(&g_mem.show, self_id) or_return
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		p1 := fmt.tprintf("You drop {0}.{1}", item_show.name, CRLF)
 		output1(p1, conn_pool[i].conn_ref)
@@ -160,7 +160,7 @@ try_drop :: proc(g_mem: ^GameMem, event: Event) -> bool {
 
 inventory :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
-	anatomy := sparse_set_get_ptr(&g_mem.anatomy, self_id) or_return
+	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		sb := string_builder(1024) or_return
 		for &slot in anatomy.eq_slots {
@@ -170,7 +170,7 @@ inventory :: proc(g_mem: ^GameMem, event: Event) -> bool {
 				continue
 			}
 			item_id := deref(g_mem, slot.equipped) or_return
-			show := sparse_set_get_ptr(&g_mem.show, item_id) or_continue
+			show := prop_get(&g_mem.show, item_id) or_continue
 			sbprintfcrlf(&sb, ": %s", show.name)
 		}
 		write_prompt(&sb, g_mem, self_id)
@@ -229,7 +229,7 @@ find_1 :: proc(
 		if !has_properties(g_mem, child, filter) || child == skip_id {
 			continue
 		}
-		child_show, show_ok := sparse_set_get_ptr(&g_mem.show, child)
+		child_show, show_ok := prop_get(&g_mem.show, child)
 		if !show_ok || !keyword_match(terms, child_show.keyword[:]) {
 			continue
 		}
@@ -272,7 +272,7 @@ find_n :: proc(
 		if !has_properties(g_mem, child, filter) || slice.contains(skip_ids, child) {
 			continue
 		}
-		child_show, show_ok := sparse_set_get_ptr(&g_mem.show, child)
+		child_show, show_ok := prop_get(&g_mem.show, child)
 		if !show_ok || !keyword_match(terms, child_show.keyword[:]) {
 			continue
 		}
@@ -319,7 +319,7 @@ write_children :: proc(sb: ^strings.Builder, g_mem: ^GameMem, contents: ^Hierarc
 	clean_up_list := make([dynamic]Id, context.temp_allocator)
 	it := to_child_iter(contents.first_kid, observer)
 	for child in next_child(&it) {
-		child_show := sparse_set_get_ptr(&g_mem.show, child) or_continue
+		child_show := prop_get(&g_mem.show, child) or_continue
 		strings.write_string(sb, "  ")
 		write_string_ln(sb, child_show.short)
 	}
