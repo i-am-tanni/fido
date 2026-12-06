@@ -136,7 +136,11 @@ Player :: struct {
 }
 
 // a property of something that can be carried in inventory or put in a container
-Portable :: struct {}
+Portable :: bit_set[Portable_Flag]
+
+Portable_Flag :: enum {
+	Has_Portable,
+}
 
 Eq_Flag :: enum {
 	Eq_Can_Carry,
@@ -173,7 +177,7 @@ GameMem :: struct {
 	show:          SparseSet(Show),
 	health:        SparseSet(Health),
 	exit:          SparseSet(Exitable),
-	portable:      SparseSet(Portable),
+	portable:      FlagSet(Portable_Flag),
 	player:        SoaPool(Player),
 	player_lookup: map[string]Ref,
 	keyword:       map[string]u16,
@@ -238,9 +242,10 @@ game_init :: proc(channels: shared.Channels) {
 	sparse_set_init(&g_mem.hierarchy, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
 	sparse_set_init(&g_mem.show, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
 	sparse_set_init(&g_mem.exit, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
-	sparse_set_init(&g_mem.portable, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
 	soa_pool_init(&g_mem.player, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
 	sparse_set_init(&g_mem.anatomy, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
+	g_mem.portable.set = make([dynamic]Portable, MAX_ENTITY_ID)
+	g_mem.access.set = make([dynamic]Access, MAX_ENTITY_ID)
 	g_mem.parent = make([dynamic]Ref, MAX_ENTITY_ID, MAX_ENTITY_ID)
 
 	g_mem.keyword = make(map[string]u16)
@@ -552,7 +557,7 @@ prop_add :: proc(g_mem: ^GameMem, ref: Ref, data: PropertyData) -> bool {
 	case Player:
 		soa_pool_insert(&g_mem.player, id, val)
 	case Portable:
-		sparse_set_try_insert(&g_mem.portable, id, val)
+		flag_set_add(&g_mem.portable, id, val)
 	case Anatomy:
 		sparse_set_try_insert(&g_mem.anatomy, id, val)
 	case Access:
@@ -581,7 +586,7 @@ prop_rmv :: proc(g_mem: ^GameMem, ref: Ref, property: Property) -> bool {
 	case .Player:
 		soa_pool_remove(&g_mem.player, id)
 	case .Portable:
-		sparse_set_remove(&g_mem.portable, id)
+		flag_set_rmv(&g_mem.portable, id)
 	case .Anatomy:
 		sparse_set_remove(&g_mem.anatomy, id)
 	case .Access:
@@ -796,7 +801,7 @@ item_new :: proc(g_mem: ^GameMem, show: Show) -> Ref {
 	hierarchy.ref = ref
 	prop_add(g_mem, ref, hierarchy)
 	prop_add(g_mem, ref, show)
-	prop_add(g_mem, ref, Portable{})
+	prop_add(g_mem, ref, Portable{.Has_Portable})
 	return ref
 }
 
