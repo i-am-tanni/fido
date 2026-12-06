@@ -31,6 +31,17 @@ SoaPool :: struct($T: typeid) {
 	id:     [dynamic]Id,
 }
 
+// To save some bytes, we can opt for an array of bit_sets if the property
+// is going to consist of some bools.
+// E.g. if the property data is a 1 byte bit_set, in a sparse set
+// we need 4 bytes for the sparse array index (u32) + 1 byte for the bit_set
+// in the dense array.
+// So in this scenario we would save 4 bytes per entity.
+//
+FlagSet :: struct($T: typeid) {
+	set: [dynamic]bit_set[T],
+}
+
 // Iterator for a Sparse-Dense Array
 SparseSetIter :: struct($T: typeid) {
 	index: int,
@@ -196,4 +207,17 @@ soa_pool_remove :: proc(soa_pool: ^SoaPool($T), removed_id: Id) {
 	soa_pool.sparse[removed_id] = 0
 	unordered_remove_soa(&soa_pool.dense, removed_index)
 	unordered_remove(&soa_pool.sparse, removed_index)
+}
+
+flag_set_add :: #force_inline proc(flag_set: ^FlagSet($T), id: Id, flags: bit_set[T]) {
+	flag_set.set[id] = flags
+}
+
+flag_set_rmv :: #force_inline proc(flag_set: ^FlagSet($T), id: Id) {
+	flag_set.set[id] = {}
+}
+
+flag_set_get :: #force_inline proc(flag_set: FlagSet($T), id: Id) -> (bit_set[T], bool) {
+	val := flag_set.set[id]
+	return val, val != {}
 }

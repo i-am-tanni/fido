@@ -320,6 +320,9 @@ write_children :: proc(sb: ^strings.Builder, g_mem: ^GameMem, contents: ^Hierarc
 	it := to_child_iter(contents.first_kid, observer)
 	for child in next_child(&it) {
 		child_show := prop_get(&g_mem.show, child) or_continue
+		if child_show.is_hidden {
+			continue
+		}
 		strings.write_string(sb, "  ")
 		write_string_ln(sb, child_show.short)
 	}

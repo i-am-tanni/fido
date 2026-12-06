@@ -58,8 +58,19 @@ Property :: enum {
 	Player,
 	Portable,
 	Anatomy,
+	Access,
 }
 
+PropertyData :: union {
+	Hierarchy,
+	Show,
+	Health,
+	Exitable,
+	Player,
+	Portable,
+	Anatomy,
+	Access,
+}
 
 // chat and notification channels
 Ch_Topic :: enum {
@@ -82,19 +93,13 @@ Direction :: enum {
 
 ExitData :: struct {
 	to_ref:     Ref,
+	blocked_by: Ref,
+	door:       Ref,
 	direction:  Direction,
+	// flag for clean up
 	is_deleted: bool,
 }
 
-PropertyData :: union {
-	Hierarchy,
-	Show,
-	Health,
-	Exitable,
-	Player,
-	Portable,
-	Anatomy,
-}
 
 // A cyclical double-linked list for nesting entities
 // built on top of an array
@@ -106,10 +111,12 @@ Hierarchy :: struct {
 }
 
 Show :: struct {
-	keyword: [dynamic; 8]u16,
-	name:    string,
-	short:   string,
-	long:    string,
+	keyword:   [dynamic; 8]u16,
+	name:      string,
+	short:     string,
+	long:      string,
+	// do not show in list of items in the room
+	is_hidden: bool,
 }
 
 Health :: struct {
@@ -149,6 +156,13 @@ Anatomy :: struct {
 	eq_slots: [dynamic; 1]Eq_Slot,
 }
 
+Access :: bit_set[Access_Flag]
+
+Access_Flag :: enum {
+	Has_Access,
+	Is_Open,
+}
+
 GameMem :: struct {
 	entity:        SparseSet(Entity),
 	event_queue:   queue.Queue(Event),
@@ -165,6 +179,7 @@ GameMem :: struct {
 	keyword:       map[string]u16,
 	keyword_count: u16,
 	anatomy:       SparseSet(Anatomy),
+	access:        FlagSet(Access_Flag),
 	// list of entities to retire
 	clean_up:      [dynamic]Ref,
 	// subscribers to channel topics (unrelated to concurrency channels)
@@ -459,8 +474,14 @@ entity_new :: proc(g_mem: ^GameMem, id: Id) -> Ref {
 }
 
 entity_rmv_soft :: proc(g_mem: ^GameMem, ref: Ref) -> bool {
-	id := deref(g_mem, ref) or_return
-	entity, _ := sparse_set_get_ptr(&g_mem.entity, id)
+	id := ref.id
+	if id == 0 {
+		return true
+	}
+	entity, ok := sparse_set_get_ptr(&g_mem.entity, id)
+	if !ok || entity.ref != ref {
+		return false
+	}
 	entity.ref.generation += 1
 	queue.push_back(&g_mem.free_list, ref.id)
 	for prop in entity.property_set {
@@ -476,19 +497,28 @@ entity_rmv_soft :: proc(g_mem: ^GameMem, ref: Ref) -> bool {
 }
 
 entity_rmv_hard :: proc(g_mem: ^GameMem, ref: Ref) -> bool {
-	id := deref(g_mem, ref) or_return
-	entity, _ := sparse_set_get_ptr(&g_mem.entity, id)
+	id := ref.id
+	if id == 0 {
+		return true
+	}
+	entity, ok := sparse_set_get_ptr(&g_mem.entity, id)
+	if !ok || entity.ref != ref {
+		return false
+	}
+	// remove all properties
 	for prop in entity.property_set {
 		prop_rmv(g_mem, ref, prop)
 	}
+	// unsubscribe all channels
 	if players, i, is_conn := soa_pool_get(&g_mem.player, id); is_conn {
 		conn := players[i].conn_ref
 		for topic in entity.subscriptions {
 			ch_unsubscribe(g_mem, id, conn, topic)
 		}
 	}
-	sparse_set_remove(&g_mem.entity, ref.id)
-	queue.push_back(&g_mem.free_list, ref.id)
+	// remove self from entity list
+	sparse_set_remove(&g_mem.entity, id)
+	queue.push_back(&g_mem.free_list, id)
 	return true
 }
 
@@ -525,6 +555,8 @@ prop_add :: proc(g_mem: ^GameMem, ref: Ref, data: PropertyData) -> bool {
 		sparse_set_try_insert(&g_mem.portable, id, val)
 	case Anatomy:
 		sparse_set_try_insert(&g_mem.anatomy, id, val)
+	case Access:
+		flag_set_add(&g_mem.access, id, val)
 	}
 
 	slot, ok := sparse_set_get_ptr(&g_mem.entity, id)
@@ -552,6 +584,8 @@ prop_rmv :: proc(g_mem: ^GameMem, ref: Ref, property: Property) -> bool {
 		sparse_set_remove(&g_mem.portable, id)
 	case .Anatomy:
 		sparse_set_remove(&g_mem.anatomy, id)
+	case .Access:
+		flag_set_rmv(&g_mem.access, id)
 	case .None: // do nothing
 	}
 	slot, ok := sparse_set_get_ptr(&g_mem.entity, id)
@@ -581,6 +615,8 @@ data_to_property :: proc(data: PropertyData) -> Property {
 		return .Portable
 	case Anatomy:
 		return .Anatomy
+	case Access:
+		return .Access
 	case:
 		return .None
 	}
