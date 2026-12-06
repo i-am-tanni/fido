@@ -31,12 +31,16 @@ SoaPool :: struct($T: typeid) {
 	id:     [dynamic]Id,
 }
 
+// An array of bit_sets indexed by entity id where if the value is zero
+// the property is not present.
+//
 // To save some bytes, we can opt for an array of bit_sets if the property
-// is going to consist of some bools.
-// E.g. if the property data is a 1 byte bit_set, in a sparse set
-// we need 4 bytes for the sparse array index (u32) + 1 byte for the bit_set
+// is going to consist of some bools only in lieu of a sparse-dense array.
+//
+// E.g. if the property data is a 1 byte bit_set,
+// in a sparse set we need 4 bytes for the sparse array index (u32) + 1 byte for the bit_set
 // in the dense array.
-// So in this scenario we would save 4 bytes per entity.
+// So in this scenario we would save 4 bytes per entity by switching to bit_sets.
 //
 FlagSet :: struct($T: typeid) {
 	set: [dynamic]bit_set[T],
