@@ -63,13 +63,19 @@ sparse_set_init :: proc(
 	max_id: u32,
 	dense_cap: u32,
 	allocator: runtime.Allocator = context.allocator,
+) -> (
+	err: runtime.Allocator_Error,
 ) {
+	dense := make([dynamic]T, 1, dense_cap, allocator) or_return
+	sparse := make([dynamic]u32, max_id, allocator) or_return
+	id := make([dynamic]Id, 1, allocator) or_return
 	// len starts at 1 for a sentinel index
 	sparse_set^ = SparseSet(T) {
-		dense  = make([dynamic]T, 1, dense_cap, allocator),
-		sparse = make([dynamic]u32, max_id, allocator),
-		id     = make([dynamic]Id, 1, allocator),
+		dense  = dense,
+		sparse = sparse,
+		id     = id,
 	}
+	return
 }
 
 soa_pool_init :: proc(
@@ -77,13 +83,19 @@ soa_pool_init :: proc(
 	max_id: u32,
 	dense_cap: u32,
 	allocator: runtime.Allocator = context.allocator,
+) -> (
+	err: runtime.Allocator_Error,
 ) {
 	// len starts at 1 for a sentinel index
+	dense := make(#soa[dynamic]T, 1, dense_cap, allocator) or_return
+	sparse := make([dynamic]u32, max_id, allocator) or_return
+	id := make([dynamic]Id, 1, allocator) or_return
 	sparse_set^ = SoaPool(T) {
-		dense  = make(#soa[dynamic]T, 1, dense_cap, allocator),
-		sparse = make([dynamic]u32, max_id, allocator),
-		id     = make([dynamic]Id, 1, allocator),
+		dense  = dense,
+		sparse = sparse,
+		id     = id,
 	}
+	return
 }
 
 sparse_set_get_ptr :: proc(sparse_set: ^SparseSet($T), id: Id) -> (slot: ^T, is_ok: bool) {
@@ -207,6 +219,16 @@ soa_pool_remove :: proc(soa_pool: ^SoaPool($T), removed_id: Id) {
 	soa_pool.sparse[removed_id] = 0
 	unordered_remove_soa(&soa_pool.dense, removed_index)
 	unordered_remove(&soa_pool.sparse, removed_index)
+}
+
+flag_set_init :: #force_inline proc(
+	flag_set: ^FlagSet($T),
+	max: int,
+) -> (
+	err: runtime.Allocator_Error,
+) {
+	flag_set.set = make([dynamic]bit_set[T], max) or_return
+	return
 }
 
 flag_set_add :: #force_inline proc(flag_set: ^FlagSet($T), id: Id, flags: bit_set[T]) {

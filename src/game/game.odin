@@ -244,8 +244,8 @@ game_init :: proc(channels: shared.Channels) {
 	sparse_set_init(&g_mem.exit, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
 	soa_pool_init(&g_mem.player, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
 	sparse_set_init(&g_mem.anatomy, max_id = MAX_ENTITY_ID, dense_cap = MAX_ENTITY_ID)
-	g_mem.portable.set = make([dynamic]Portable, MAX_ENTITY_ID)
-	g_mem.access.set = make([dynamic]Access, MAX_ENTITY_ID)
+	flag_set_init(&g_mem.portable, MAX_ENTITY_ID)
+	flag_set_init(&g_mem.access, MAX_ENTITY_ID)
 	g_mem.parent = make([dynamic]Ref, MAX_ENTITY_ID, MAX_ENTITY_ID)
 
 	g_mem.keyword = make(map[string]u16)
