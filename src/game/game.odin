@@ -59,6 +59,7 @@ Property :: enum {
 	Portable,
 	Anatomy,
 	Access,
+	Link,
 }
 
 PropertyData :: union {
@@ -70,6 +71,7 @@ PropertyData :: union {
 	Portable,
 	Anatomy,
 	Access,
+	Link,
 }
 
 // chat and notification channels
@@ -160,11 +162,16 @@ Anatomy :: struct {
 	eq_slots: [dynamic; 1]Eq_Slot,
 }
 
-Access :: bit_set[Access_Flag]
-
 Access_Flag :: enum {
 	Has_Access,
 	Is_Open,
+	Is_Door,
+}
+
+Access :: bit_set[Access_Flag]
+
+Link :: struct {
+	ref: Ref,
 }
 
 GameMem :: struct {
@@ -184,6 +191,7 @@ GameMem :: struct {
 	keyword_count: u16,
 	anatomy:       SparseSet(Anatomy),
 	access:        FlagSet(Access_Flag),
+	link:          [dynamic]Ref,
 	// list of entities to retire
 	clean_up:      [dynamic]Ref,
 	// subscribers to channel topics (unrelated to concurrency channels)
@@ -247,6 +255,7 @@ game_init :: proc(channels: shared.Channels) {
 	flag_set_init(&g_mem.portable, MAX_ENTITY_ID)
 	flag_set_init(&g_mem.access, MAX_ENTITY_ID)
 	g_mem.parent = make([dynamic]Ref, MAX_ENTITY_ID, MAX_ENTITY_ID)
+	g_mem.link = make([dynamic]Ref, MAX_ENTITY_ID, MAX_ENTITY_ID)
 
 	g_mem.keyword = make(map[string]u16)
 	g_mem.keyword_count = 1
@@ -448,6 +457,26 @@ deref :: proc(state: ^GameMem, ref: Ref) -> (id: Id, is_valid: bool) {
 	return ref.id, ref == entity.ref
 }
 
+deref_unsafe :: proc(state: ^GameMem, ref: Ref) -> Id {
+	if ref.id == INVALID_INDEX do return INVALID_INDEX
+	entity, ok := sparse_set_get_ptr(&state.entity, ref.id)
+	if ok && ref == entity.ref {
+		return ref.id
+	}
+	return INVALID_INDEX
+}
+
+deref_or_zero :: proc(state: ^GameMem, ref: ^Ref) -> (id: Id, is_valid: bool) {
+	if ref.id == INVALID_INDEX do return
+	entity, ok := sparse_set_get_ptr(&state.entity, ref.id)
+	if !ok || ref^ != entity.ref {
+		ref^ = {}
+		return
+	}
+
+	return ref.id, true
+}
+
 is_ref_ok :: proc(state: ^GameMem, ref: Ref) -> bool {
 	if ref.id == INVALID_INDEX do return false
 	entity := sparse_set_get_ptr(&state.entity, ref.id) or_return
@@ -562,6 +591,8 @@ prop_add :: proc(g_mem: ^GameMem, ref: Ref, data: PropertyData) -> bool {
 		sparse_set_try_insert(&g_mem.anatomy, id, val)
 	case Access:
 		flag_set_add(&g_mem.access, id, val)
+	case Link:
+		g_mem.link[id] = val.ref
 	}
 
 	slot, ok := sparse_set_get_ptr(&g_mem.entity, id)
@@ -590,12 +621,27 @@ prop_rmv :: proc(g_mem: ^GameMem, ref: Ref, property: Property) -> bool {
 	case .Anatomy:
 		sparse_set_remove(&g_mem.anatomy, id)
 	case .Access:
+		access_flags := flag_set_get(g_mem.access, id) or_break
 		flag_set_rmv(&g_mem.access, id)
+		if .Is_Door in access_flags {
+			room_id := deref(g_mem, g_mem.parent[id]) or_break
+			exits := sparse_set_get_ptr(&g_mem.exit, room_id) or_break
+			for &exit in exits.exit_list_sorted {
+				if exit.door == ref {
+					exit.door = {}
+				}
+			}
+		}
+	case .Link:
+		link := g_mem.link[id]
+		if is_ref_ok(g_mem, link) {
+			append(&g_mem.clean_up, link)
+		}
+
 	case .None: // do nothing
 	}
-	slot, ok := sparse_set_get_ptr(&g_mem.entity, id)
-	if !ok do return false
-	slot.property_set &~= {property}
+	slot := sparse_set_get_ptr(&g_mem.entity, id) or_return
+	slot.property_set -= {property}
 
 	return true
 }
@@ -622,6 +668,8 @@ data_to_property :: proc(data: PropertyData) -> Property {
 		return .Anatomy
 	case Access:
 		return .Access
+	case Link:
+		return .Link
 	case:
 		return .None
 	}
@@ -634,9 +682,8 @@ hierarchy_new :: proc(g_mem: GameMem) -> Hierarchy {
 
 child_move :: proc(g_mem: ^GameMem, child_ref: Ref, to_parent: Ref) -> bool {
 	id := deref(g_mem, child_ref) or_return
-	child_rmv(g_mem, id) or_return
 	child_prepend(g_mem, to_parent, child_ref) or_return
-	return true
+	return child_rmv(g_mem, id)
 }
 
 child_prop_rmv :: proc(g_mem: ^GameMem, id: Id) -> bool {
@@ -649,7 +696,7 @@ child_prop_rmv :: proc(g_mem: ^GameMem, id: Id) -> bool {
 child_rmv :: proc(g_mem: ^GameMem, id: Id) -> bool {
 	child := sparse_set_get_ptr(&g_mem.hierarchy, id) or_return
 	parent_id, _ := deref(g_mem, g_mem.parent[id])
-	parent, _ := sparse_set_get_ptr(&g_mem.hierarchy, parent_id)
+	parent := sparse_set_get_ptr(&g_mem.hierarchy, parent_id) or_return
 
 	sentinel := &g_mem.hierarchy.dense[0]
 	head := parent.first_kid
@@ -762,10 +809,17 @@ exit_rmv :: proc(data: ^Exitable, direction: Direction) -> bool {
 	return true
 }
 
-exit_get :: proc(exits: ^Exitable, direction: Direction) -> (^ExitData, bool) {
+exit_get :: proc(exits: ^Exitable, direction: Direction) -> (exit_data: ^ExitData, ok: bool) {
 	idx := exits.sparse[direction]
-	if idx == INVALID_INDEX do return nil, false
-	exit_data := &exits.exit_list_sorted[idx]
+	if idx == INVALID_INDEX do return
+	exit_data = &exits.exit_list_sorted[idx]
+	assert(exit_data != nil)
+
+	if !is_ref_ok(g_mem, exit_data.to_ref) {
+		exit_rmv(exits, exit_data.direction)
+		return
+	}
+
 	return exit_data, true
 }
 

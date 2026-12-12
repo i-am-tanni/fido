@@ -243,6 +243,11 @@ flag_set_rmv :: #force_inline proc(flag_set: ^FlagSet($T), id: Id) {
 	flag_set.set[id] = {}
 }
 
+flag_set_get_ptr :: #force_inline proc(flag_set: ^FlagSet($T), id: Id) -> (^bit_set[T], bool) {
+	val := &flag_set.set[id]
+	return val, val != {}
+}
+
 flag_set_get :: #force_inline proc(flag_set: FlagSet($T), id: Id) -> (bit_set[T], bool) {
 	val := flag_set.set[id]
 	return val, val != {}
