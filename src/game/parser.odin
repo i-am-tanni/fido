@@ -36,55 +36,55 @@ process_command :: proc(g_mem: ^GameMem, input: NetworkEvent) -> bool {
 		buf, err := make([]byte, 256, context.temp_allocator)
 		if err != nil do return false
 		sb := strings.builder_from_bytes(buf)
-		write_string_ln(&sb, "Huh?")
+		write_ln(&sb, "Huh?")
 		write_prompt(&sb, g_mem, self_id)
 		output1(strings.to_string(sb), input.conn_ref)
 		return false
 	}
-	ev: Event = ---
+	ev: Request = ---
 	switch parsed.command {
 	case .Cmd_Look:
-		ev = Event {
-			type  = .Ev_Look,
+		ev = Request {
+			type  = .Rq_Look,
 			actor = input.game_ref,
 			room  = g_mem.parent[self_id],
 		}
 
 	case .Cmd_Go_North:
-		ev = Event {
-			type         = .Ev_Move,
+		ev = Request {
+			type         = .Rq_Move,
 			actor        = input.game_ref,
 			exit_keyword = .Dir_North,
 		}
 	case .Cmd_Go_South:
-		ev = Event {
-			type         = .Ev_Move,
+		ev = Request {
+			type         = .Rq_Move,
 			actor        = input.game_ref,
 			exit_keyword = .Dir_South,
 		}
 	case .Cmd_Go_East:
-		ev = Event {
-			type         = .Ev_Move,
+		ev = Request {
+			type         = .Rq_Move,
 			actor        = input.game_ref,
 			exit_keyword = .Dir_East,
 		}
 	case .Cmd_Go_West:
-		ev = Event {
-			type         = .Ev_Move,
+		ev = Request {
+			type         = .Rq_Move,
 			actor        = input.game_ref,
 			exit_keyword = .Dir_West,
 		}
 
 	case .Cmd_Say:
-		ev = Event {
-			type  = .Ev_Say,
+		ev = Request {
+			type  = .Rq_Say,
 			actor = input.game_ref,
 			room  = g_mem.parent[self_id],
 			args  = parsed.args,
 		}
 	case .Cmd_Look_At:
-		ev = Event {
-			type  = .Ev_Look_At,
+		ev = Request {
+			type  = .Rq_Look_At,
 			actor = input.game_ref,
 			room  = g_mem.parent[self_id],
 			args  = parsed.args,
@@ -94,27 +94,27 @@ process_command :: proc(g_mem: ^GameMem, input: NetworkEvent) -> bool {
 		try_chat(g_mem, input, parsed.args)
 
 	case .Cmd_Get:
-		ev = Event {
-			type  = .Ev_Get,
+		ev = Request {
+			type  = .Rq_Get,
 			actor = input.game_ref,
 			room  = g_mem.parent[self_id],
 			args  = parsed.args,
 		}
 	case .Cmd_Drop:
-		ev = Event {
-			type  = .Ev_Drop,
+		ev = Request {
+			type  = .Rq_Drop,
 			actor = input.game_ref,
 			room  = g_mem.parent[self_id],
 			args  = parsed.args,
 		}
 	case .Cmd_Inventory:
-		ev = Event {
-			type  = .Ev_Inventory,
+		ev = Request {
+			type  = .Rq_Inventory,
 			actor = input.game_ref,
 		}
 	}
 
-	queue.push_back(&g_mem.event_queue, ev)
+	queue.push_back(&g_mem.request_queue, ev)
 	assert(input.block != nil)
 	chan.send(blocks_in, input.block)
 	return true

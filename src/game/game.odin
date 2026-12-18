@@ -176,7 +176,7 @@ Link :: struct {
 
 GameMem :: struct {
 	entity:        SparseSet(Entity),
-	event_queue:   queue.Queue(Event),
+	request_queue: queue.Queue(Request),
 	free_list:     queue.Queue(Id),
 	// list of entity ids available for recycling
 	hierarchy:     SparseSet(Hierarchy),
@@ -219,22 +219,44 @@ Child_Iter :: struct {
 /// Events
 ///
 
-Ev_Type :: enum {
-	Ev_Look,
-	Ev_Look_At,
-	Ev_Say,
-	Ev_Move,
-	Ev_Get,
-	Ev_Drop,
-	Ev_Inventory,
+// Request Type
+Rq_Type :: enum {
+	Rq_Look,
+	Rq_Look_At,
+	Rq_Say,
+	Rq_Move,
+	Rq_Get,
+	Rq_Drop,
+	Rq_Inventory,
 }
 
-Event :: struct {
-	type:         Ev_Type,
+// A request to take an action or change state
+Request :: struct {
+	type:         Rq_Type,
 	actor:        Ref,
 	room:         Ref,
 	args:         string,
 	exit_keyword: Direction,
+}
+
+Ev_Type :: enum {
+	Ev_Npc_Ignore,
+	Ev_Say,
+	Ev_Open_Door,
+	Ev_Close_Door,
+	Ev_Get,
+	Ev_Drop,
+	Ev_Depart,
+	Ev_Arrive,
+}
+
+// A record of what transpired
+Event :: struct {
+	type:   Ev_Type,
+	actor:  Id,
+	target: Id,
+	object: Id,
+	text:   string,
 }
 
 @(export)
@@ -323,7 +345,7 @@ game_update :: proc() -> bool {
 			// update game ref
 			update_game_ref(event.conn_ref, ref)
 			child_prepend(g_mem, SPAWN_ROOM, ref)
-			try_look(g_mem, Event{type = .Ev_Look, actor = ref, room = SPAWN_ROOM})
+			try_look(g_mem, Request{type = .Rq_Look, actor = ref, room = SPAWN_ROOM})
 
 		case .Disconnect:
 			fmt.println("Disconnected!")
@@ -332,7 +354,7 @@ game_update :: proc() -> bool {
 
 	}
 
-	process_game_events(g_mem)
+	process_requests(g_mem)
 
 	// entity clean up is done at the 'frame' / pulse boundary
 	for ref in g_mem.clean_up {
@@ -363,23 +385,23 @@ game_hot_reloaded :: proc(mem: ^GameMem, channels: shared.Channels) {
 	blocks_out = channels.blocks_out
 }
 
-process_game_events :: proc(g_mem: ^GameMem) {
+process_requests :: proc(g_mem: ^GameMem) {
 	for {
-		event := queue.pop_front_safe(&g_mem.event_queue) or_break
+		event := queue.pop_front_safe(&g_mem.request_queue) or_break
 		switch event.type {
-		case .Ev_Look:
+		case .Rq_Look:
 			try_look(g_mem, event)
-		case .Ev_Move:
+		case .Rq_Move:
 			try_move(g_mem, event)
-		case .Ev_Look_At:
+		case .Rq_Look_At:
 			try_look_at(g_mem, event)
-		case .Ev_Say:
+		case .Rq_Say:
 			try_say(g_mem, event)
-		case .Ev_Get:
+		case .Rq_Get:
 			try_get(g_mem, event)
-		case .Ev_Inventory:
+		case .Rq_Inventory:
 			inventory(g_mem, event)
-		case .Ev_Drop:
+		case .Rq_Drop:
 			try_drop(g_mem, event)
 		}
 	}
@@ -682,8 +704,10 @@ hierarchy_new :: proc(g_mem: GameMem) -> Hierarchy {
 
 child_move :: proc(g_mem: ^GameMem, child_ref: Ref, to_parent: Ref) -> bool {
 	id := deref(g_mem, child_ref) or_return
+	// prepending before removing will corrupt the child list
+	child_rmv(g_mem, id) or_return
 	child_prepend(g_mem, to_parent, child_ref) or_return
-	return child_rmv(g_mem, id)
+	return true
 }
 
 child_prop_rmv :: proc(g_mem: ^GameMem, id: Id) -> bool {
@@ -695,7 +719,7 @@ child_prop_rmv :: proc(g_mem: ^GameMem, id: Id) -> bool {
 
 child_rmv :: proc(g_mem: ^GameMem, id: Id) -> bool {
 	child := sparse_set_get_ptr(&g_mem.hierarchy, id) or_return
-	parent_id, _ := deref(g_mem, g_mem.parent[id])
+	parent_id := deref(g_mem, g_mem.parent[id]) or_return
 	parent := sparse_set_get_ptr(&g_mem.hierarchy, parent_id) or_return
 
 	sentinel := &g_mem.hierarchy.dense[0]
@@ -823,7 +847,7 @@ exit_get :: proc(exits: ^Exitable, direction: Direction) -> (exit_data: ^ExitDat
 	return exit_data, true
 }
 
-exit_find_by_to_ref :: proc(exits: ^Exitable, ref: Ref) -> (^ExitData, bool) {
+exit_reverse_lookup :: proc(exits: ^Exitable, ref: Ref) -> (^ExitData, bool) {
 	for &exit_data in exits.exit_list_sorted[1:] {
 		if exit_data.to_ref == ref {
 			return &exit_data, true

@@ -6,29 +6,56 @@ import "core:strings"
 
 CRLF :: "\r\n"
 
+
+MSG_TEMPLATE :: [Ev_Type]Msg_Template {
+	.Ev_Npc_Ignore = {},
+	.Ev_Say = {actor = "You say, \"$T\"", witness = "$N says, \"$T\""},
+	.Ev_Open_Door = {actor = "You open $n.", witness = "$N opens $n."},
+	.Ev_Close_Door = {actor = "You close $n.", witness = "$N closes $n."},
+	.Ev_Get = {actor = "You get $n.", witness = "$N gets $n."},
+	.Ev_Drop = {actor = "You drop $n.", witness = "$N drops $n."},
+	.Ev_Depart = {actor = "You leave $T.", witness = "$N departs $T."},
+	.Ev_Arrive = {witness = "$N arrives from the $T."},
+}
+
 direction_to_string := [Direction]string {
-	.Dir_None  = "None",
+	.Dir_None  = "Nowhere",
 	.Dir_North = "North",
 	.Dir_South = "South",
 	.Dir_East  = "East",
 	.Dir_West  = "West",
 }
 
-Msg_Payload :: struct {
-	actor_name:     string,
-	actor_he:       string,
-	actor_his:      string,
-	actor_him:      string,
-	actor_himself:  string,
-	victim_name:    string,
-	victim_he:      string,
-	victim_his:     string,
-	victim_him:     string,
-	victim_himself: string,
-	object_name:    string,
+direction_to_string_downcase := [Direction]string {
+	.Dir_None  = "nowhere",
+	.Dir_North = "north",
+	.Dir_South = "south",
+	.Dir_East  = "east",
+	.Dir_West  = "west",
 }
 
-try_look :: proc(g_mem: ^GameMem, event: Event) -> bool {
+Msg_Payload :: struct {
+	actor_name:        string,
+	actor_he:          string,
+	actor_his:         string,
+	actor_him:         string,
+	actor_himself:     string,
+	victim_name:       string,
+	victim_he:         string,
+	victim_his:        string,
+	victim_him:        string,
+	victim_himself:    string,
+	object_name:       string,
+	text_substitution: string,
+}
+
+Msg_Template :: struct {
+	actor:   string,
+	victim:  string,
+	witness: string,
+}
+
+try_look :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
 	// output to connection if available
@@ -37,8 +64,8 @@ try_look :: proc(g_mem: ^GameMem, event: Event) -> bool {
 		room_show := prop_get(&g_mem.show, room_id) or_return
 		contents := prop_get(&g_mem.hierarchy, room_id) or_return
 		exits, _ := prop_get(&g_mem.exit, room_id)
-		write_string_ln(&sb, room_show.name)
-		write_string_ln(&sb, room_show.long)
+		write_ln(&sb, room_show.name)
+		write_ln(&sb, room_show.long)
 		write_exits(&sb, g_mem, exits, self_id)
 		write_children(&sb, g_mem, contents, self_id)
 		write_prompt(&sb, g_mem, self_id)
@@ -48,7 +75,7 @@ try_look :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	return true
 }
 
-try_look_at :: proc(g_mem: ^GameMem, event: Event) -> bool {
+try_look_at :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
 	contents := prop_get(&g_mem.hierarchy, room_id) or_return
@@ -56,8 +83,8 @@ try_look_at :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	// output to connection if available
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		sb := string_builder(4096) or_return
-		write_string_ln(&sb, show.name)
-		write_string_ln(&sb, show.long)
+		write_ln(&sb, show.name)
+		write_ln(&sb, show.long)
 		write_prompt(&sb, g_mem, self_id)
 		output1(strings.to_string(sb), conn_pool[i].conn_ref)
 		return true
@@ -65,13 +92,114 @@ try_look_at :: proc(g_mem: ^GameMem, event: Event) -> bool {
 	return true
 }
 
-try_move :: proc(g_mem: ^GameMem, event: Event) -> bool {
+try_move :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
 	exits := prop_get(&g_mem.exit, room_id) or_return
-	exit_data := exit_get(exits, event.exit_keyword) or_return
-	child_move(g_mem, event.actor, exit_data.to_ref) or_return
-	try_look(g_mem, Event{type = .Ev_Look, actor = event.actor, room = exit_data.to_ref}) or_return
+	depart_exit := exit_get(exits, event.exit_keyword) or_return
+	to_room_id := deref(g_mem, depart_exit.to_ref) or_return
+	depart_room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
+	arrive_room_contents := prop_get(&g_mem.hierarchy, to_room_id) or_return
+	arrive_exits := prop_get(&g_mem.exit, to_room_id) or_return
+	arrive_exit, found := exit_reverse_lookup(arrive_exits, depart_exit.to_ref)
+	arrive_direction := found ? arrive_exit.direction : .Dir_None
+	act(
+		g_mem,
+		Event {
+			type = .Ev_Depart,
+			actor = self_id,
+			text = direction_to_string_downcase[depart_exit.direction],
+		},
+		depart_room_contents,
+		MSG_TEMPLATE[.Ev_Depart],
+		prompt = false,
+	)
+	act(
+		g_mem,
+		Event {
+			type = .Ev_Arrive,
+			actor = self_id,
+			text = direction_to_string_downcase[arrive_direction],
+		},
+		arrive_room_contents,
+		MSG_TEMPLATE[.Ev_Arrive],
+		prompt = false,
+	)
+	child_move(g_mem, event.actor, depart_exit.to_ref) or_return
+	try_look(
+		g_mem,
+		Request{type = .Rq_Look, actor = event.actor, room = depart_exit.to_ref},
+	) or_return
+	return true
+}
+
+try_open :: proc(g_mem: ^GameMem, event: Request) -> bool {
+	self_id := deref(g_mem, event.actor) or_return
+	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
+	if event.exit_keyword != .Dir_None && try_open_door(g_mem, event, self_id, room_id) {
+		return true
+	}
+	return true
+}
+
+try_open_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id) -> bool {
+	exits := prop_get(&g_mem.exit, room_id) or_return
+	exit := exit_get(exits, event.exit_keyword) or_return
+	door_id := deref_or_zero(g_mem, &exit.door) or_return
+	access := flag_set_get(g_mem.access, door_id) or_return
+	if .Is_Door not_in access do return false
+	door := prop_get(&g_mem.show, door_id) or_return
+	sb := string_builder(128) or_return
+	if .Is_Open in access {
+		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
+			sbprintfcrlf(&sb, "%s is already open.", door.name)
+			write_prompt(&sb, g_mem, self_id)
+			output1(strings.to_string(sb), conn_pool[i].conn_ref)
+		}
+		return true
+	}
+	if exit.blocked_by != {} {
+		// TODO
+	}
+	actor := prop_get(&g_mem.show, self_id) or_return
+	access += {.Is_Open}
+	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
+	return act(
+		g_mem,
+		Event{type = .Ev_Open_Door, actor = self_id, target = door_id},
+		room_contents,
+		MSG_TEMPLATE[.Ev_Open_Door],
+	)
+}
+
+try_close_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id) -> bool {
+	// confirm all data is available before state change
+	exits := prop_get(&g_mem.exit, room_id) or_return
+	exit := exit_get(exits, event.exit_keyword) or_return
+	door_id := deref_or_zero(g_mem, &exit.door) or_return
+	access := flag_set_get(g_mem.access, door_id) or_return
+	if .Is_Door not_in access do return false
+	door := prop_get(&g_mem.show, door_id) or_return
+	sb := string_builder(128) or_return
+	if .Is_Open not_in access {
+		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
+			sbprintfcrlf(&sb, "%s is already closed.", door.name)
+			write_prompt(&sb, g_mem, self_id)
+			output1(strings.to_string(sb), conn_pool[i].conn_ref)
+		}
+		return true
+	}
+	if exit.blocked_by != {} {
+		// TODO
+	}
+	access -= {.Is_Open}
+	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
+	act(
+		g_mem,
+		Event{type = .Ev_Close_Door, actor = self_id, target = door_id},
+		room_contents,
+		MSG_TEMPLATE[.Ev_Close_Door],
+	)
 	return true
 }
 
@@ -92,54 +220,45 @@ publish :: proc(g_mem: ^GameMem, topic: Ch_Topic, ref: Ref, msg: string) -> bool
 	return true
 }
 
-try_say :: proc(g_mem: ^GameMem, event: Event) -> bool {
+try_say :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
-	show := prop_get(&g_mem.show, self_id) or_return
-
-	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
-		// p1 = 1st person
-		p1_msg := fmt.tprintf("You say, \"{0}\"{1}", event.args, CRLF)
-		output1(p1_msg, conn_pool[i].conn_ref)
-	}
-	// p3 = third person
-	p3_msg := fmt.tprintf("{0} says, \"{1}\"{2}", show.name, event.args, CRLF)
-	room_id := deref(g_mem, event.room) or_return
-	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
-	send_to_room(p3_msg, room_contents, {self_id})
-	return true
+	room_contents := room_contents(g_mem, event.room) or_return
+	return act(
+		g_mem,
+		Event{type = .Ev_Say, actor = self_id, text = event.args},
+		room_contents,
+		template = MSG_TEMPLATE[.Ev_Say],
+		prompt = false,
+	)
 }
 
-try_get :: proc(g_mem: ^GameMem, event: Event) -> bool {
+try_get :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, event.room) or_return
 	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
-	item_id, item_show := find_1(room_contents, event.args, self_id, {.Portable}) or_return
+	item_id, _ := find_1(room_contents, event.args, self_id, {.Portable}) or_return
 	slot := empty_carry_slot_get(anatomy.eq_slots[:]) or_return
-	// do get
 	item_ref := ref_get(g_mem, item_id) or_return
 	child_move(g_mem, item_ref, event.actor)
 	slot.equipped = item_ref
-	// output
-	actor_show := prop_get(&g_mem.show, self_id) or_return
-	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
-		p1 := fmt.tprintf("You pick up %s.%s", item_show.name, CRLF)
-		output1(p1, conn_pool[i].conn_ref)
-	}
-	p3 := fmt.tprintf("{0} picks up {1}.{2}", actor_show.name, item_show.name, CRLF)
-	send_to_room(p3, room_contents, {self_id})
+	act(
+		g_mem,
+		Event{type = .Ev_Get, actor = self_id, target = item_id},
+		room_contents,
+		MSG_TEMPLATE[.Ev_Get],
+	)
 	return true
 }
 
-try_drop :: proc(g_mem: ^GameMem, event: Event) -> bool {
+try_drop :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, event.room) or_return
-	room_contents := prop_get(&g_mem.hierarchy, self_id) or_return
+	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	self_contents := prop_get(&g_mem.hierarchy, self_id) or_return
 	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
-	item_id, item_show := find_1(self_contents, event.args) or_return
+	item_id, _ := find_1(self_contents, event.args) or_return
 	item_ref := ref_get(g_mem, item_id) or_return
-	// do drop
 	child_move(g_mem, item_ref, event.room)
 	for &slot in anatomy.eq_slots {
 		if slot.equipped == item_ref {
@@ -147,18 +266,16 @@ try_drop :: proc(g_mem: ^GameMem, event: Event) -> bool {
 			break
 		}
 	}
-	// output
-	actor_show := prop_get(&g_mem.show, self_id) or_return
-	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
-		p1 := fmt.tprintf("You drop {0}.{1}", item_show.name, CRLF)
-		output1(p1, conn_pool[i].conn_ref)
-	}
-	p3 := fmt.tprintf("{0} drops {1}.{2}", actor_show.name, item_show.name, CRLF)
-	send_to_room(p3, room_contents, {self_id})
+	act(
+		g_mem,
+		Event{type = .Ev_Drop, actor = self_id, target = item_id},
+		room_contents,
+		MSG_TEMPLATE[.Ev_Drop],
+	)
 	return true
 }
 
-inventory :: proc(g_mem: ^GameMem, event: Event) -> bool {
+inventory :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
@@ -166,7 +283,7 @@ inventory :: proc(g_mem: ^GameMem, event: Event) -> bool {
 		for &slot in anatomy.eq_slots {
 			write_string(&sb, eq_slot_loc_to_string(slot.type))
 			if slot.equipped == {} {
-				write_string_ln(&sb, ": empty")
+				write_ln(&sb, ": empty")
 				continue
 			}
 			item_id := deref(g_mem, slot.equipped) or_return
@@ -198,6 +315,33 @@ send_to_room :: proc(msg: string, room_contents: ^Hierarchy, except: []Id) {
 	}
 	output_n(msg, players[:])
 }
+
+send_to_room_and_prompt :: proc(
+	sb: ^strings.Builder,
+	msg_to_send_to_everyone: string,
+	room_contents: ^Hierarchy,
+	except: []Id,
+) {
+	conns := make([dynamic]ConnRef, context.temp_allocator)
+	ids := make([dynamic]Id, context.temp_allocator)
+	it := to_child_iter(room_contents.first_kid)
+	for child in next_child(&it) {
+		if slice.contains(except, child) do continue
+		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, child); has_conn {
+			append(&conns, conn_pool[i].conn_ref)
+			append(&ids, child)
+		}
+	}
+
+	output_n(msg_to_send_to_everyone, conns[:])
+
+	for id, i in ids {
+		strings.builder_reset(sb)
+		write_prompt(sb, g_mem, id)
+		output1(strings.to_string(sb^), conns[i])
+	}
+}
+
 
 empty_carry_slot_get :: proc(slots: []Eq_Slot) -> (^Eq_Slot, bool) {
 	for &slot in slots {
@@ -303,7 +447,7 @@ write_exits :: proc(sb: ^strings.Builder, g_mem: ^GameMem, exits: ^Exitable, obs
 		first := false
 		strings.write_string(sb, direction_to_string[exit.direction])
 	}
-	write_string_ln(sb, "]")
+	write_ln(sb, "]")
 
 	if exit_clean_up {
 		// again, skip salient index
@@ -324,7 +468,7 @@ write_children :: proc(sb: ^strings.Builder, g_mem: ^GameMem, contents: ^Hierarc
 			continue
 		}
 		strings.write_string(sb, "  ")
-		write_string_ln(sb, child_show.short)
+		write_ln(sb, child_show.short)
 	}
 }
 
@@ -350,7 +494,7 @@ write_string :: proc(sb: ^strings.Builder, s: string) -> int {
 	return bytes
 }
 
-write_string_ln :: proc(sb: ^strings.Builder, s: string) -> int {
+write_ln :: proc(sb: ^strings.Builder, s: string) -> int {
 	bytes := write_string(sb, s)
 	bytes += strings.write_string(sb, CRLF)
 	return bytes
@@ -367,68 +511,125 @@ string_builder :: #force_inline proc(
 	return sb, err == nil
 }
 
-Msg_Target :: enum {
-	To_Char,
-	To_Vict,
-	// to the room but not the character nor victim
-	To_Room,
-}
-
+CUSHION :: 256 // bytes reserved for names and prompt
+MAX_MSG_SIZE :: 4096
+// notify members of the room an event has occured and also handle messages for connections
 act :: proc(
-	template: string,
-	char: Id,
-	vict: Id,
+	g_mem: ^GameMem,
+	ev: Event,
 	room_contents: ^Hierarchy,
-	type: Msg_Target,
-	payload: Msg_Payload,
+	template: Msg_Template,
+	prompt := true,
 ) -> bool {
-	switch type {
-	case .To_Char:
-		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, char); has_conn {
-			msg := expand_tokens(template, payload) or_return
-			output1(msg, conn_pool[i].conn_ref)
+	substitutions := payload(g_mem, ev) or_return
+	size := min(MAX_MSG_SIZE, len(template.witness) + len(ev.text) + CUSHION)
+	sb := string_builder(size) or_return
+	witness_conn_pool := make([dynamic]ConnRef, context.temp_allocator)
+	witness_id_pool := make([dynamic]Id, context.temp_allocator)
+	it := to_child_iter(room_contents.first_kid)
+	for child in next_child(&it) {
+		conn_pool, i, has_conn := soa_pool_get(&g_mem.player, child)
+		if !has_conn && ev.type != .Ev_Npc_Ignore {
+			// TODO dispatch event to npc
+			continue
 		}
-
-	case .To_Vict:
-		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, vict); has_conn {
-			msg := expand_tokens(template, payload) or_return
-			output1(msg, conn_pool[i].conn_ref)
-		}
-
-	case .To_Room:
-		assert(room_contents != nil && room_contents.ref.id > 0)
-		players := make([dynamic]ConnRef, context.temp_allocator)
-
-		it := to_child_iter(room_contents.first_kid)
-		for child in next_child(&it) {
-			if child == char || child == vict do continue
-			if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, child); has_conn {
-				append(&players, conn_pool[i].conn_ref)
+		if child == ev.actor {
+			expand_tokens(&sb, template.actor, substitutions) or_return
+			if prompt {
+				write_prompt(&sb, g_mem, child)
 			}
+			output1(strings.to_string(sb), conn_pool[i].conn_ref)
+			strings.builder_reset(&sb)
+			continue
 		}
+		if child == ev.target {
+			expand_tokens(&sb, template.victim, substitutions) or_return
+			if prompt {
+				write_prompt(&sb, g_mem, child)
+			}
+			output1(strings.to_string(sb), conn_pool[i].conn_ref)
+			strings.builder_reset(&sb)
+			continue
+		}
+		append(&witness_conn_pool, conn_pool[i].conn_ref)
+		append(&witness_id_pool, child)
+	}
 
-		if len(players[:]) == 0 do return false
-		msg := expand_tokens(template, payload) or_return
-		output_n(msg, players[:])
+
+	if len(witness_conn_pool) == 0 {
+		return true
+	}
+
+	expand_tokens(&sb, template.witness, substitutions) or_return
+	output_n(strings.to_string(sb), witness_conn_pool[:])
+
+	if !prompt {
+		return true
+	}
+	for witness, i in witness_id_pool {
+		strings.builder_reset(&sb)
+		write_prompt(&sb, g_mem, witness)
+		output1(strings.to_string(sb), witness_conn_pool[i])
 	}
 
 	return true
 }
 
+payload :: proc(g_mem: ^GameMem, ev: Event) -> (payload: Msg_Payload, ok: bool) {
+	show: ^Show
+	has_show: bool
+	show = prop_get(&g_mem.show, ev.actor) or_return
+	payload.actor_name = show.name
+	if ev.target != INVALID_INDEX {
+		show := prop_get(&g_mem.show, ev.target) or_return
+		payload.victim_name = show.name
+	}
+	if ev.object != INVALID_INDEX {
+		show := prop_get(&g_mem.show, ev.object) or_return
+		payload.object_name = show.name
+	}
+	if len(ev.text) > 0 {
+		payload.text_substitution = ev.text
+	}
+	ok = true
+	return
+}
+
+// Legend:
+//    $N = actor name
+//    $E = actor he
+//    $M = actor him
+//    $S = actor his
+// $SELF = actor himself
+//    $n = target name
+//    $e = target he
+//    $m = target him
+//    $s = target his
+// $self = target himself
+//    $o = object name
+//    $$ = '$' character
+//    $T = text substitution
+//
 expand_tokens :: proc(
+	sb: ^strings.Builder,
 	template: string,
 	payload: Msg_Payload,
 	allocator := context.temp_allocator,
-) -> (
-	s: string,
-	ok: bool,
-) {
-	sb := string_builder(128, allocator) or_return
+) -> bool {
 	i := 0
 	n := len(template)
 	for i < n {
+		if template[i] == '\r' {
+			i += 1
+			continue
+		}
+		if template[i] == '\n' {
+			strings.write_string(sb, CRLF)
+			i += 1
+			continue
+		}
 		if ch := template[i]; ch != '$' {
-			strings.write_byte(&sb, ch)
+			strings.write_byte(sb, ch)
 			i += 1
 			continue
 		}
@@ -439,46 +640,53 @@ expand_tokens :: proc(
 		switch template[i + 1] {
 		// ..and the next character is..
 		case 'N':
-			strings.write_string(&sb, payload.actor_name)
+			strings.write_string(sb, payload.actor_name)
 		case 'E':
-			strings.write_string(&sb, payload.actor_he)
+			strings.write_string(sb, payload.actor_he)
 		case 'M':
 			if strings.has_prefix(template[i:], "$MSELF") {
-				strings.write_string(&sb, payload.actor_himself)
+				strings.write_string(sb, payload.actor_himself)
 				i += 6
 				continue
 			}
-			strings.write_string(&sb, payload.actor_him)
+			strings.write_string(sb, payload.actor_him)
 
 		case 'S':
-			strings.write_string(&sb, payload.actor_his)
+			strings.write_string(sb, payload.actor_his)
 		case 'n':
-			strings.write_string(&sb, payload.victim_name)
+			strings.write_string(sb, payload.victim_name)
 		case 'e':
-			strings.write_string(&sb, payload.victim_he)
+			strings.write_string(sb, payload.victim_he)
 		case 'm':
 			if strings.has_prefix(template[i:], "$mself") {
-				strings.write_string(&sb, payload.victim_himself)
+				strings.write_string(sb, payload.victim_himself)
 				i += 6
 				continue
 			}
-			strings.write_string(&sb, payload.victim_him)
+			strings.write_string(sb, payload.victim_him)
 
 		case 's':
-			strings.write_string(&sb, payload.victim_his)
+			strings.write_string(sb, payload.victim_his)
 		case 'o':
-			strings.write_string(&sb, payload.object_name)
+			strings.write_string(sb, payload.object_name)
+		case 'T':
+			strings.write_string(sb, payload.text_substitution)
 		case:
 		// invalid? do nothing
 		}
 		i += 2
 	}
 
-	strings.write_string(&sb, CRLF)
-	return strings.to_string(sb), true
+	strings.write_string(sb, CRLF)
+	return true
 }
 
 sbprintfcrlf :: proc(buf: ^strings.Builder, format: string, args: ..any) {
 	fmt.sbprintf(buf, format, ..args)
 	strings.write_string(buf, "\r\n")
+}
+
+room_contents :: proc(g_mem: ^GameMem, room_ref: Ref) -> (data: ^Hierarchy, ok: bool) {
+	room_id := deref(g_mem, room_ref) or_return
+	return prop_get(&g_mem.hierarchy, room_id)
 }
