@@ -234,13 +234,13 @@ try_get :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	room_id := deref(g_mem, event.room) or_return
 	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
-	item_id := find_1(room_contents, event.args, self_id, {.Portable}) or_return
-	slot := empty_carry_slot_get(anatomy.eq_slots[:]) or_return
-	item_ref, ok := ref_get(g_mem, item_id)
+	item_id, ok := find_1(room_contents, event.args, self_id, {.Portable})
 	if !ok {
 		err_act(g_mem, .Err_Not_Found, self_id)
 		return true
 	}
+	slot := empty_carry_slot_get(anatomy.eq_slots[:]) or_return
+	item_ref := ref_get(g_mem, item_id) or_return
 	child_move(g_mem, item_ref, event.actor)
 	slot.equipped = item_ref
 	act(
@@ -665,11 +665,11 @@ err_act :: proc(g_mem: ^GameMem, type: Err_Act_Type, self_id: Id, target_id := I
 		msg: string
 		switch type {
 		case .Err_Not_Found:
-			msg := "That's not here."
+			msg = "That's not here."
 		case .Err_Already_Open:
-			msg := "It's already open."
+			msg = "It's already open."
 		case .Err_Already_Closed:
-			msg := "It's already closed."
+			msg = "It's already closed."
 		}
 		write_ln(&sb, msg)
 		write_prompt(&sb, g_mem, self_id)
