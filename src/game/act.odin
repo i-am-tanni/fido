@@ -149,13 +149,8 @@ try_open_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id)
 	access := flag_set_get(g_mem.access, door_id) or_return
 	if .Is_Door not_in access do return false
 	door := prop_get(&g_mem.show, door_id) or_return
-	sb := string_builder(128) or_return
 	if .Is_Open in access {
-		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
-			sbprintfcrlf(&sb, "%s is already open.", door.name)
-			write_prompt(&sb, g_mem, self_id)
-			output1(strings.to_string(sb), conn_pool[i].conn_ref)
-		}
+		err_act(g_mem, .Err_Already_Open, self_id, door_id)
 		return true
 	}
 	if exit.blocked_by != {} {
@@ -182,11 +177,7 @@ try_close_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id
 	door := prop_get(&g_mem.show, door_id) or_return
 	sb := string_builder(128) or_return
 	if .Is_Open not_in access {
-		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
-			sbprintfcrlf(&sb, "%s is already closed.", door.name)
-			write_prompt(&sb, g_mem, self_id)
-			output1(strings.to_string(sb), conn_pool[i].conn_ref)
-		}
+		err_act(g_mem, .Err_Already_Closed, self_id, door_id)
 		return true
 	}
 	if exit.blocked_by != {} {
@@ -517,7 +508,7 @@ MAX_MSG_SIZE :: 4096
 act :: proc(
 	g_mem: ^GameMem,
 	ev: Event,
-	room_contents: ^Hierarchy,
+	contents: ^Hierarchy,
 	template: Msg_Template,
 	prompt := true,
 ) -> bool {
@@ -526,7 +517,7 @@ act :: proc(
 	sb := string_builder(size) or_return
 	witness_conn_pool := make([dynamic]ConnRef, context.temp_allocator)
 	witness_id_pool := make([dynamic]Id, context.temp_allocator)
-	it := to_child_iter(room_contents.first_kid)
+	it := to_child_iter(contents.first_kid)
 	for child in next_child(&it) {
 		conn_pool, i, has_conn := soa_pool_get(&g_mem.player, child)
 		if !has_conn && ev.type != .Ev_Npc_Ignore {
@@ -557,6 +548,7 @@ act :: proc(
 
 
 	if len(witness_conn_pool) == 0 {
+		// no witnesses!
 		return true
 	}
 
@@ -689,4 +681,25 @@ sbprintfcrlf :: proc(buf: ^strings.Builder, format: string, args: ..any) {
 room_contents :: proc(g_mem: ^GameMem, room_ref: Ref) -> (data: ^Hierarchy, ok: bool) {
 	room_id := deref(g_mem, room_ref) or_return
 	return prop_get(&g_mem.hierarchy, room_id)
+}
+
+err_act :: proc(g_mem: ^GameMem, type: Err_Act_Type, self_id: Id, target_id: Id) {
+	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
+		conn := conn_pool[i].conn_ref
+		sb, ok := string_builder(128)
+		assert(ok)
+		msg: string
+		switch type {
+		case .Err_Already_Open:
+			msg := "It's already open."
+		case .Err_Already_Closed:
+			msg := "It's already closed."
+		}
+		write_ln(&sb, msg)
+		write_prompt(&sb, g_mem, self_id)
+		output1(strings.to_string(sb), conn)
+		return
+	}
+	// TODO ..else dispatch_err(type, actor_id, target_id) to npc
+	return
 }

@@ -1,4 +1,3 @@
 fido
 *.bin
 *.dylib
-!game.dylib

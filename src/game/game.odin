@@ -259,6 +259,11 @@ Event :: struct {
 	text:   string,
 }
 
+Err_Act_Type :: enum {
+	Err_Already_Open,
+	Err_Already_Closed,
+}
+
 @(export)
 game_init :: proc(channels: shared.Channels) {
 	g_mem = new(GameMem)
