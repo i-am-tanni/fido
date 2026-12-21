@@ -79,10 +79,16 @@ try_look_at :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	self_id := deref(g_mem, event.actor) or_return
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
 	contents := prop_get(&g_mem.hierarchy, room_id) or_return
-	_, show, found := find_1(contents, event.args)
+	id, ok := find_1(contents, event.args)
+	if !ok {
+		err_act(g_mem, .Err_Not_Found, self_id)
+		return true
+	}
 	// output to connection if available
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
-		sb := string_builder(4096) or_return
+		show := prop_get(&g_mem.show, id) or_return
+		size := len(show.name) + len(show.long) + 256
+		sb := string_builder(size) or_return
 		write_ln(&sb, show.name)
 		write_ln(&sb, show.long)
 		write_prompt(&sb, g_mem, self_id)
@@ -228,9 +234,13 @@ try_get :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	room_id := deref(g_mem, event.room) or_return
 	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
-	item_id, _ := find_1(room_contents, event.args, self_id, {.Portable}) or_return
+	item_id := find_1(room_contents, event.args, self_id, {.Portable}) or_return
 	slot := empty_carry_slot_get(anatomy.eq_slots[:]) or_return
-	item_ref := ref_get(g_mem, item_id) or_return
+	item_ref, ok := ref_get(g_mem, item_id)
+	if !ok {
+		err_act(g_mem, .Err_Not_Found, self_id)
+		return true
+	}
 	child_move(g_mem, item_ref, event.actor)
 	slot.equipped = item_ref
 	act(
@@ -248,7 +258,11 @@ try_drop :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	self_contents := prop_get(&g_mem.hierarchy, self_id) or_return
 	anatomy := prop_get(&g_mem.anatomy, self_id) or_return
-	item_id, _ := find_1(self_contents, event.args) or_return
+	item_id, ok := find_1(self_contents, event.args)
+	if !ok {
+		err_act(g_mem, .Err_Not_Found, self_id)
+		return true
+	}
 	item_ref := ref_get(g_mem, item_id) or_return
 	child_move(g_mem, item_ref, event.room)
 	for &slot in anatomy.eq_slots {
@@ -295,45 +309,6 @@ eq_slot_loc_to_string :: proc(loc: Eq_Slot_Loc) -> string {
 	return "err"
 }
 
-send_to_room :: proc(msg: string, room_contents: ^Hierarchy, except: []Id) {
-	players := make([dynamic]ConnRef, context.temp_allocator)
-	it := to_child_iter(room_contents.first_kid)
-	for child in next_child(&it) {
-		if slice.contains(except, child) do continue
-		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, child); has_conn {
-			append(&players, conn_pool[i].conn_ref)
-		}
-	}
-	output_n(msg, players[:])
-}
-
-send_to_room_and_prompt :: proc(
-	sb: ^strings.Builder,
-	msg_to_send_to_everyone: string,
-	room_contents: ^Hierarchy,
-	except: []Id,
-) {
-	conns := make([dynamic]ConnRef, context.temp_allocator)
-	ids := make([dynamic]Id, context.temp_allocator)
-	it := to_child_iter(room_contents.first_kid)
-	for child in next_child(&it) {
-		if slice.contains(except, child) do continue
-		if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, child); has_conn {
-			append(&conns, conn_pool[i].conn_ref)
-			append(&ids, child)
-		}
-	}
-
-	output_n(msg_to_send_to_everyone, conns[:])
-
-	for id, i in ids {
-		strings.builder_reset(sb)
-		write_prompt(sb, g_mem, id)
-		output1(strings.to_string(sb^), conns[i])
-	}
-}
-
-
 empty_carry_slot_get :: proc(slots: []Eq_Slot) -> (^Eq_Slot, bool) {
 	for &slot in slots {
 		// if the slot can pick up an item and is currently empty
@@ -352,7 +327,6 @@ find_1 :: proc(
 	ordinal := 0,
 ) -> (
 	id: Id,
-	show: ^Show,
 	ok: bool,
 ) {
 	keyword_ids: [4]u16
@@ -373,7 +347,7 @@ find_1 :: proc(
 			ordinal -= 1
 			continue
 		}
-		return child, child_show, true
+		return child, true
 	}
 	// not found!
 	return
@@ -683,13 +657,15 @@ room_contents :: proc(g_mem: ^GameMem, room_ref: Ref) -> (data: ^Hierarchy, ok: 
 	return prop_get(&g_mem.hierarchy, room_id)
 }
 
-err_act :: proc(g_mem: ^GameMem, type: Err_Act_Type, self_id: Id, target_id: Id) {
+err_act :: proc(g_mem: ^GameMem, type: Err_Act_Type, self_id: Id, target_id := Id(INVALID_INDEX)) {
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		conn := conn_pool[i].conn_ref
 		sb, ok := string_builder(128)
 		assert(ok)
 		msg: string
 		switch type {
+		case .Err_Not_Found:
+			msg := "That's not here."
 		case .Err_Already_Open:
 			msg := "It's already open."
 		case .Err_Already_Closed:

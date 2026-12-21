@@ -260,6 +260,7 @@ Event :: struct {
 }
 
 Err_Act_Type :: enum {
+	Err_Not_Found,
 	Err_Already_Open,
 	Err_Already_Closed,
 }
