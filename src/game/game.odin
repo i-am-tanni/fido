@@ -263,6 +263,7 @@ Err_Act_Type :: enum {
 	Err_Not_Found,
 	Err_Already_Open,
 	Err_Already_Closed,
+	Err_Closed,
 }
 
 @(export)
@@ -315,9 +316,20 @@ game_init :: proc(channels: shared.Channels) {
 			long = "The test item is shiny.",
 		},
 	)
+	ref4 := item_new(
+		g_mem,
+		Show {
+			keyword = {keyword_insert("door"), keyword_insert("oak")},
+			name = "a heavy oak door",
+			short = "",
+			long = "A sturdy door made out of oak.",
+			is_hidden = true,
+		},
+	)
+	prop_add(g_mem, ref4, Access{.Has_Access})
 	child_append(g_mem, ref1, ref3)
-	exit_add(&g_mem.exit, ref1.id, ExitData{to_ref = ref2, direction = .Dir_South})
-	exit_add(&g_mem.exit, ref2.id, ExitData{to_ref = ref1, direction = .Dir_North})
+	exit_add(&g_mem.exit, ref1.id, ExitData{to_ref = ref2, door = ref4, direction = .Dir_South})
+	exit_add(&g_mem.exit, ref2.id, ExitData{to_ref = ref1, door = ref4, direction = .Dir_North})
 }
 
 @(export)

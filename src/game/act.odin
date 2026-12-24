@@ -40,18 +40,18 @@ Msg_Payload :: struct {
 	actor_his:         string,
 	actor_him:         string,
 	actor_himself:     string,
-	victim_name:       string,
-	victim_he:         string,
-	victim_his:        string,
-	victim_him:        string,
-	victim_himself:    string,
+	target_name:       string,
+	target_he:         string,
+	target_his:        string,
+	target_him:        string,
+	target_himself:    string,
 	object_name:       string,
 	text_substitution: string,
 }
 
 Msg_Template :: struct {
 	actor:   string,
-	victim:  string,
+	target:  string,
 	witness: string,
 }
 
@@ -103,6 +103,21 @@ try_move :: proc(g_mem: ^GameMem, event: Request) -> bool {
 	room_id := deref(g_mem, g_mem.parent[self_id]) or_return
 	exits := prop_get(&g_mem.exit, room_id) or_return
 	depart_exit := exit_get(exits, event.exit_keyword) or_return
+	if depart_exit.door != {} {
+		door_id := deref_or_zero(g_mem, &depart_exit.door) or_return
+		access := flag_set_get(g_mem.access, door_id) or_return
+		if .Is_Door not_in access {
+			depart_exit.door = {}
+			return false
+		}
+		if .Is_Open not_in access {
+			err_act(g_mem, .Err_Closed, self_id, door_id)
+			return true
+		}
+	}
+	if depart_exit.blocked_by != {} {
+		// TODO: handle a blocked exit
+	}
 	to_room_id := deref(g_mem, depart_exit.to_ref) or_return
 	depart_room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
 	arrive_room_contents := prop_get(&g_mem.hierarchy, to_room_id) or_return
@@ -152,9 +167,8 @@ try_open_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id)
 	exits := prop_get(&g_mem.exit, room_id) or_return
 	exit := exit_get(exits, event.exit_keyword) or_return
 	door_id := deref_or_zero(g_mem, &exit.door) or_return
-	access := flag_set_get(g_mem.access, door_id) or_return
+	access := flag_set_get_ptr(&g_mem.access, door_id) or_return
 	if .Is_Door not_in access do return false
-	door := prop_get(&g_mem.show, door_id) or_return
 	if .Is_Open in access {
 		err_act(g_mem, .Err_Already_Open, self_id, door_id)
 		return true
@@ -162,15 +176,15 @@ try_open_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id)
 	if exit.blocked_by != {} {
 		// TODO
 	}
-	actor := prop_get(&g_mem.show, self_id) or_return
-	access += {.Is_Open}
 	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
-	return act(
+	access^ += {.Is_Open}
+	act(
 		g_mem,
 		Event{type = .Ev_Open_Door, actor = self_id, target = door_id},
 		room_contents,
 		MSG_TEMPLATE[.Ev_Open_Door],
 	)
+	return true
 }
 
 try_close_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id) -> bool {
@@ -178,10 +192,8 @@ try_close_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id
 	exits := prop_get(&g_mem.exit, room_id) or_return
 	exit := exit_get(exits, event.exit_keyword) or_return
 	door_id := deref_or_zero(g_mem, &exit.door) or_return
-	access := flag_set_get(g_mem.access, door_id) or_return
+	access := flag_set_get_ptr(&g_mem.access, door_id) or_return
 	if .Is_Door not_in access do return false
-	door := prop_get(&g_mem.show, door_id) or_return
-	sb := string_builder(128) or_return
 	if .Is_Open not_in access {
 		err_act(g_mem, .Err_Already_Closed, self_id, door_id)
 		return true
@@ -189,8 +201,8 @@ try_close_door :: proc(g_mem: ^GameMem, event: Request, self_id: Id, room_id: Id
 	if exit.blocked_by != {} {
 		// TODO
 	}
-	access -= {.Is_Open}
 	room_contents := prop_get(&g_mem.hierarchy, room_id) or_return
+	access^ -= {.Is_Open}
 	act(
 		g_mem,
 		Event{type = .Ev_Close_Door, actor = self_id, target = door_id},
@@ -508,7 +520,7 @@ act :: proc(
 			continue
 		}
 		if child == ev.target {
-			expand_tokens(&sb, template.victim, substitutions) or_return
+			expand_tokens(&sb, template.target, substitutions) or_return
 			if prompt {
 				write_prompt(&sb, g_mem, child)
 			}
@@ -548,7 +560,7 @@ payload :: proc(g_mem: ^GameMem, ev: Event) -> (payload: Msg_Payload, ok: bool) 
 	payload.actor_name = show.name
 	if ev.target != INVALID_INDEX {
 		show := prop_get(&g_mem.show, ev.target) or_return
-		payload.victim_name = show.name
+		payload.target_name = show.name
 	}
 	if ev.object != INVALID_INDEX {
 		show := prop_get(&g_mem.show, ev.object) or_return
@@ -620,19 +632,19 @@ expand_tokens :: proc(
 		case 'S':
 			strings.write_string(sb, payload.actor_his)
 		case 'n':
-			strings.write_string(sb, payload.victim_name)
+			strings.write_string(sb, payload.target_name)
 		case 'e':
-			strings.write_string(sb, payload.victim_he)
+			strings.write_string(sb, payload.target_he)
 		case 'm':
 			if strings.has_prefix(template[i:], "$mself") {
-				strings.write_string(sb, payload.victim_himself)
+				strings.write_string(sb, payload.target_himself)
 				i += 6
 				continue
 			}
-			strings.write_string(sb, payload.victim_him)
+			strings.write_string(sb, payload.target_him)
 
 		case 's':
-			strings.write_string(sb, payload.victim_his)
+			strings.write_string(sb, payload.target_his)
 		case 'o':
 			strings.write_string(sb, payload.object_name)
 		case 'T':
@@ -657,12 +669,19 @@ room_contents :: proc(g_mem: ^GameMem, room_ref: Ref) -> (data: ^Hierarchy, ok: 
 	return prop_get(&g_mem.hierarchy, room_id)
 }
 
-err_act :: proc(g_mem: ^GameMem, type: Err_Act_Type, self_id: Id, target_id := Id(INVALID_INDEX)) {
+err_act :: proc(
+	g_mem: ^GameMem,
+	type: Err_Act_Type,
+	self_id: Id,
+	target_id := Id(INVALID_INDEX),
+) -> bool {
 	if conn_pool, i, has_conn := soa_pool_get(&g_mem.player, self_id); has_conn {
 		conn := conn_pool[i].conn_ref
 		sb, ok := string_builder(128)
 		assert(ok)
 		msg: string
+		payload: Msg_Payload
+		expand := false
 		switch type {
 		case .Err_Not_Found:
 			msg = "That's not here."
@@ -670,12 +689,23 @@ err_act :: proc(g_mem: ^GameMem, type: Err_Act_Type, self_id: Id, target_id := I
 			msg = "It's already open."
 		case .Err_Already_Closed:
 			msg = "It's already closed."
+		case .Err_Closed:
+			msg = "$n is closed."
+			show := prop_get(&g_mem.show, target_id) or_return
+			payload = {
+				target_name = show.name,
+			}
+			expand = true
 		}
-		write_ln(&sb, msg)
+		if expand {
+			expand_tokens(&sb, msg, payload)
+		} else {
+			write_ln(&sb, msg)
+		}
 		write_prompt(&sb, g_mem, self_id)
 		output1(strings.to_string(sb), conn)
-		return
+		return true
 	}
 	// TODO ..else dispatch_err(type, actor_id, target_id) to npc
-	return
+	return true
 }
